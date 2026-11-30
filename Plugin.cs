@@ -122,7 +122,7 @@ public sealed unsafe class Plugin : IDalamudPlugin
         ImGui.Separator();
 
         ImGui.BeginDisabled(outfitting.Busy);
-        ImGui.TextWrapped("This preset is shared by your character's retainers. Empty slots leave their gear as it is.");
+        ImGui.TextWrapped("This preset is shared across characters. Empty slots leave the retainer's gear as it is.");
         if (gearOpen && gear.Ready && ImGui.Button("Capture currently equipped gear"))
         {
             var captured = new Dictionary<GearSlot, GearChoice>();
@@ -131,7 +131,7 @@ public sealed unsafe class Plugin : IDalamudPlugin
                 if (gear.Current(slot) is { } current)
                     captured.Add(slot, current);
             }
-            config.SharedPresets[characterId] = captured;
+            config.GearPreset = captured;
             pluginInterface.SavePluginConfig(config);
             preset = captured;
             message = "Saved the currently equipped gear to the shared preset.";
@@ -246,7 +246,7 @@ public sealed unsafe class Plugin : IDalamudPlugin
 
     private Dictionary<GearSlot, GearChoice> LoadSharedPreset(ulong characterId, ulong selectedRetainerId)
     {
-        if (config.SharedPresets.TryGetValue(characterId, out var existing))
+        if (config.GearPreset is { } existing)
             return existing;
 
         var manager = RetainerManager.Instance();

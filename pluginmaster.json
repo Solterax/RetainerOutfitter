@@ -3,8 +3,8 @@
     "Author": "Solterax",
     "Name": "Retainer Outfitter",
     "InternalName": "RetainerOutfitter",
-    "AssemblyVersion": "0.1.3.0",
-    "Description": "Share a gear preset across your character's retainers. Automatically confirm completed venture reports at the summoning bell. Apply the preset from your bags or Armoury Chest, with optional recall for running ventures.",
+    "AssemblyVersion": "0.1.4.0",
+    "Description": "Share one retainer gear preset across characters. Automatically confirm completed venture reports at the summoning bell. Apply the preset from your bags or Armoury Chest, with optional recall for running ventures.",
     "ApplicableVersion": "any",
     "RepoUrl": "https://github.com/Solterax/RetainerOutfitter",
     "Tags": [
@@ -19,8 +19,8 @@
     "LoadPriority": 0,
     "Punchline": "Collect or recall ventures and equip saved retainer gear.",
     "AcceptsFeedback": true,
-    "DownloadLinkInstall": "https://github.com/Solterax/RetainerOutfitter/releases/download/v0.1.3/RetainerOutfitter-plugin.zip",
-    "DownloadLinkUpdate": "https://github.com/Solterax/RetainerOutfitter/releases/download/v0.1.3/RetainerOutfitter-plugin.zip",
-    "LastUpdate": "1796046455"
+    "DownloadLinkInstall": "https://github.com/Solterax/RetainerOutfitter/releases/download/v0.1.4/RetainerOutfitter-plugin.zip",
+    "DownloadLinkUpdate": "https://github.com/Solterax/RetainerOutfitter/releases/download/v0.1.4/RetainerOutfitter-plugin.zip",
+    "LastUpdate": "1796046715"
   }
 ]
