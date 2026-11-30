@@ -1,0 +1,15 @@
+<Project Sdk="Dalamud.NET.Sdk/15.0.0">
+  <PropertyGroup>
+    <Version>0.1.0</Version>
+    <AssemblyVersion>0.1.0.0</AssemblyVersion>
+    <Author>Solterax</Author>
+    <Name>Retainer Outfitter</Name>
+    <Punchline>Collect or recall ventures and equip saved retainer gear.</Punchline>
+    <Description>Save a gear preset for each retainer. At the summoning bell, collect a completed venture or optionally recall a running venture, then apply your preset from your bags or Armoury Chest.</Description>
+    <RepoUrl>https://github.com/Solterax/RetainerOutfitter</RepoUrl>
+    <Tags>retainer;gear;venture</Tags>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+</Project>

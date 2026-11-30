@@ -1,0 +1,20 @@
+# Retainer Outfitter
+
+Retainer Outfitter is a Dalamud API 15 plugin for FINAL FANTASY XIV. It saves a gear preset for each retainer and applies it at a summoning bell.
+
+## Use in game
+
+1. Add the [Solterax plugin feed](https://raw.githubusercontent.com/Solterax/DalamudPlugins/main/pluginmaster.json) under **/xlsettings → Experimental → Custom Plugin Repositories**. Open **/xlplugins**, search for **Retainer Outfitter**, and install it.
+2. Open **/retaineroutfitter**, use a summoning bell, and select a retainer.
+3. Choose the items by name or ID for any slots you want to fill. Open the retainer's gear window to capture what they are already wearing. You can choose HQ copies where available.
+4. Put the wanted items in your character's bags or Armoury Chest. Apply the preset to the selected retainer. Repeat for other retainers.
+
+An idle retainer goes straight to the gear window. A completed venture is collected first. To cancel an in-progress venture and proceed, enable **Recall this venture to equip gear** before pressing the recall button. Recalling forfeits the venture's rewards and fee.
+
+Presets are saved locally. Empty preset slots leave existing gear in place. The plugin checks item availability, level, and slot compatibility before equipping the first piece. It applies one item at a time and stops if a move cannot be confirmed. Items with the same ID and quality are interchangeable for preset matching.
+
+Gear sources are the character's bags and Armoury Chest. Move pieces from saddlebag, retainer storage, or currently equipped player gear into one of those locations first. For gear that spans multiple slots, clear any blocking equipment in the retainer's gear window before applying the preset.
+
+## Build
+
+Use .NET 10 and a local Dalamud API 15 installation. With `DALAMUD_HOME` set to the directory containing the matching Dalamud assemblies, run `dotnet build -c Release`. The packager writes the install archive to `bin/Release/RetainerOutfitter/latest.zip`.
