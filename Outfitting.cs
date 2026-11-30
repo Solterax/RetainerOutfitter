@@ -27,6 +27,7 @@ internal sealed unsafe class Outfitting(IGameGui gui, IClientState client, ICond
     private int equipped;
     private long entered;
     private long nextUpdate;
+    private (nint Address, ushort AddonId, ulong RetainerId) confirmedReport;
 
     public string Status { get; private set; } = "";
     public bool Busy => step != Step.Idle;
@@ -65,7 +66,22 @@ internal sealed unsafe class Outfitting(IGameGui gui, IClientState client, ICond
 
     public void Update()
     {
-        if (!Busy || Stopwatch.GetTimestamp() < nextUpdate)
+        var report = (AddonRetainerTaskResult*)ReadyAddon("RetainerTaskResult");
+        if (report == null)
+            confirmedReport = default;
+
+        if (!Busy)
+        {
+            if (report != null && report->ResultMode != 2 && ReadyAddon("SelectYesno") == null)
+            {
+                var active = ActiveRetainer();
+                if (active != null && active->VentureId != 0)
+                    TryConfirmCompletedReport(report, active->RetainerId);
+            }
+            return;
+        }
+
+        if (Stopwatch.GetTimestamp() < nextUpdate)
             return;
 
         var retainer = ActiveRetainer();
@@ -98,10 +114,10 @@ internal sealed unsafe class Outfitting(IGameGui gui, IClientState client, ICond
         switch (step)
         {
             case Step.Start:
-                Begin(retainer);
+                Begin(retainer, report);
                 break;
             case Step.VentureReport:
-                ConfirmReport(retainer);
+                ConfirmReport(retainer, report);
                 break;
             case Step.RecallPrompt:
                 ConfirmRecall(retainer);
@@ -129,8 +145,17 @@ internal sealed unsafe class Outfitting(IGameGui gui, IClientState client, ICond
         }
     }
 
-    private void Begin(RetainerManager.Retainer* retainer)
+    private void Begin(RetainerManager.Retainer* retainer, AddonRetainerTaskResult* reportWindow)
     {
+        ventureId = retainer->VentureId;
+        if (ventureId != 0 && reportWindow != null && reportWindow->ResultMode != 2)
+        {
+            expectCompleted = true;
+            ConfirmReport(retainer, reportWindow);
+            if (step == Step.Start)
+                Advance(Step.VentureReport, "Waiting for the venture report's Confirm button...");
+            return;
+        }
         if (GearVisible && retainer->VentureId == 0)
         {
             Advance(Step.LoadGear, "Checking the current gear...");
@@ -141,7 +166,6 @@ internal sealed unsafe class Outfitting(IGameGui gui, IClientState client, ICond
             Finish("Open this retainer's main menu at a summoning bell.");
             return;
         }
-        ventureId = retainer->VentureId;
         if (ventureId == 0)
         {
             Advance(Step.OpenGear, "Opening retainer gear...");
@@ -163,20 +187,19 @@ internal sealed unsafe class Outfitting(IGameGui gui, IClientState client, ICond
             Finish("The venture report is unavailable. Reopen the retainer menu and try again.");
     }
 
-    private void ConfirmReport(RetainerManager.Retainer* retainer)
+    private void ConfirmReport(RetainerManager.Retainer* retainer, AddonRetainerTaskResult* result)
     {
         if (retainer->VentureId != ventureId)
         {
             Finish("The venture changed before confirmation.");
             return;
         }
-        var result = (AddonRetainerTaskResult*)ReadyAddon("RetainerTaskResult");
         if (result == null)
             return;
 
         if (result->ResultMode != 2)
         {
-            if (Click(result->ConfirmButton, &result->AtkUnitBase))
+            if (TryConfirmCompletedReport(result, retainer->RetainerId))
                 Advance(Step.OpenGear, "Collecting venture rewards...");
             return;
         }
@@ -191,6 +214,33 @@ internal sealed unsafe class Outfitting(IGameGui gui, IClientState client, ICond
             Text(&recall->ButtonTextNode->NodeText) == Label(2365) &&
             Click(recall, &result->AtkUnitBase))
             Advance(Step.RecallPrompt, "Checking the recall confirmation...");
+    }
+
+    private bool TryConfirmCompletedReport(AddonRetainerTaskResult* report, ulong id)
+    {
+        var key = ((nint)report, report->Id, id);
+        if (confirmedReport == key)
+            return true;
+
+        var button = report->ConfirmButton;
+        if (button == null || button->OwnerNode == null || !button->IsEnabled ||
+            !button->OwnerNode->AtkResNode.IsVisible())
+            return false;
+
+        var listener = (AtkEventListener*)report;
+        for (var evt = button->OwnerNode->AtkResNode.AtkEventManager.Event; evt != null; evt = evt->NextEvent)
+        {
+            // Select the report's button-click handler even if the node registers other events.
+            if (evt->Listener != listener || evt->State.EventType != AtkEventType.ButtonClick)
+                continue;
+
+            var click = *evt;
+            confirmedReport = key;
+            listener->ReceiveEvent(AtkEventType.ButtonClick, (int)click.Param, &click);
+            return true;
+        }
+
+        return false;
     }
 
     private void ConfirmRecall(RetainerManager.Retainer* retainer)

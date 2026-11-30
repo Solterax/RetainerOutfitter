@@ -9,7 +9,7 @@ Retainer Outfitter is a Dalamud API 15 plugin for FINAL FANTASY XIV. It saves a 
 3. Choose the items by name or ID for any slots you want to fill. Open the retainer's gear window to capture what they are already wearing. You can choose HQ copies where available.
 4. Put the wanted items in your character's bags or Armoury Chest. Apply the preset to the selected retainer. Repeat for other retainers.
 
-An idle retainer goes straight to the gear window. A completed venture is collected first. To cancel an in-progress venture and proceed, enable **Recall this venture to equip gear** before pressing the recall button. Recalling forfeits the venture's rewards and fee.
+When a completed Venture Report opens at the summoning bell, the plugin presses **Confirm** automatically. If you're applying a preset, it then opens the retainer's gear window. An idle retainer goes straight to the gear window. To cancel an in-progress venture and proceed, enable **Recall this venture to equip gear** before pressing the recall button. Recalling forfeits the venture's rewards and fee.
 
 Presets are saved locally. Empty preset slots leave existing gear in place. The plugin checks item availability, level, and slot compatibility before equipping the first piece. It applies one item at a time and stops if a move cannot be confirmed. Items with the same ID and quality are interchangeable for preset matching.
 
