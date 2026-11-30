@@ -1,6 +1,6 @@
 # Retainer Outfitter
 
-Retainer Outfitter is a Dalamud API 15 plugin for FINAL FANTASY XIV. It saves a gear preset for each retainer and applies it at a summoning bell.
+Retainer Outfitter is a Dalamud API 15 plugin for FINAL FANTASY XIV. It saves one gear preset per character that can be applied to any compatible retainer at a summoning bell.
 
 ## Use in game
 
@@ -11,7 +11,7 @@ Retainer Outfitter is a Dalamud API 15 plugin for FINAL FANTASY XIV. It saves a 
 
 When a completed Venture Report opens at the summoning bell, the plugin presses **Confirm** automatically. If you're applying a preset, it then opens the retainer's gear window. An idle retainer goes straight to the gear window. To cancel an in-progress venture and proceed, enable **Recall this venture to equip gear** before pressing the recall button. Recalling forfeits the venture's rewards and fee.
 
-Presets are saved locally. Empty preset slots leave existing gear in place. The plugin checks item availability, level, and slot compatibility before equipping the first piece. It applies one item at a time and stops if a move cannot be confirmed. Items with the same ID and quality are interchangeable for preset matching.
+The shared preset stays selected as you switch retainers and is saved locally. On first use after updating, the plugin copies a previously saved preset from the selected retainer if available, or from the first retainer in bell order with a saved preset. Empty preset slots leave existing gear in place. The plugin checks item availability, level, and slot compatibility before equipping the first piece. It applies one item at a time and stops if a move cannot be confirmed. Items with the same ID and quality are interchangeable for preset matching.
 
 Gear sources are the character's bags and Armoury Chest. Move pieces from saddlebag, retainer storage, or currently equipped player gear into one of those locations first. For gear that spans multiple slots, clear any blocking equipment in the retainer's gear window before applying the preset.
 

@@ -3,6 +3,7 @@ using Dalamud.Bindings.ImGui;
 using Dalamud.Game.Command;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
+using FFXIVClientStructs.FFXIV.Client.Game;
 
 namespace RetainerOutfitter;
 
@@ -12,6 +13,7 @@ public sealed unsafe class Plugin : IDalamudPlugin
     private readonly IDalamudPluginInterface pluginInterface;
     private readonly ICommandManager commands;
     private readonly IFramework framework;
+    private readonly IPlayerState playerState;
     private readonly IPluginLog log;
     private readonly Configuration config;
     private readonly Gear gear;
@@ -27,11 +29,13 @@ public sealed unsafe class Plugin : IDalamudPlugin
     private List<(uint Id, string Name, bool CanBeHq)> matches = [];
 
     public Plugin(IDalamudPluginInterface pluginInterface, ICommandManager commands, IFramework framework,
-        IGameGui gui, IClientState client, ICondition condition, IDataManager data, IPluginLog log)
+        IGameGui gui, IClientState client, ICondition condition, IDataManager data, IPluginLog log,
+        IPlayerState playerState)
     {
         this.pluginInterface = pluginInterface;
         this.commands = commands;
         this.framework = framework;
+        this.playerState = playerState;
         this.log = log;
         config = pluginInterface.GetPluginConfig() as Configuration ?? new();
         gear = new Gear(data);
@@ -39,7 +43,7 @@ public sealed unsafe class Plugin : IDalamudPlugin
 
         commands.AddHandler(Command, new CommandInfo((_, _) => visible = true)
         {
-            HelpMessage = "Open Retainer Outfitter to save or apply a retainer gear preset.",
+            HelpMessage = "Open Retainer Outfitter to save or apply your shared retainer gear preset.",
         });
         pluginInterface.UiBuilder.Draw += Draw;
         pluginInterface.UiBuilder.OpenMainUi += Open;
@@ -89,6 +93,13 @@ public sealed unsafe class Plugin : IDalamudPlugin
 
         if (retainer == null)
             return;
+        var characterId = playerState.ContentId;
+        if (characterId == 0)
+        {
+            ImGui.TextUnformatted("Waiting for character data...");
+            DrawStatus();
+            return;
+        }
         if (editingRetainer != retainer->RetainerId)
         {
             editingRetainer = retainer->RetainerId;
@@ -105,13 +116,13 @@ public sealed unsafe class Plugin : IDalamudPlugin
             return;
         }
 
-        config.Presets.TryGetValue(editingRetainer, out var preset);
+        var preset = LoadSharedPreset(characterId, editingRetainer);
         var running = retainer->VentureId != 0 && !outfitting.VentureComplete(retainer);
         ImGui.TextUnformatted(retainer->VentureId == 0 ? "Venture idle" : running ? "Venture in progress" : "Venture complete");
         ImGui.Separator();
 
         ImGui.BeginDisabled(outfitting.Busy);
-        ImGui.TextWrapped("Choose the gear to equip. Empty preset slots are left as they are.");
+        ImGui.TextWrapped("This preset is shared by your character's retainers. Empty slots leave their gear as it is.");
         if (gearOpen && gear.Ready && ImGui.Button("Capture currently equipped gear"))
         {
             var captured = new Dictionary<GearSlot, GearChoice>();
@@ -120,9 +131,10 @@ public sealed unsafe class Plugin : IDalamudPlugin
                 if (gear.Current(slot) is { } current)
                     captured.Add(slot, current);
             }
-            Save(captured);
+            config.SharedPresets[characterId] = captured;
+            pluginInterface.SavePluginConfig(config);
             preset = captured;
-            message = "Saved the currently equipped gear as this retainer's preset.";
+            message = "Saved the currently equipped gear to the shared preset.";
         }
 
         if (ImGui.BeginTable("Preset", 3, ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.RowBg))
@@ -132,7 +144,7 @@ public sealed unsafe class Plugin : IDalamudPlugin
             ImGui.TableSetupColumn("Clear", ImGuiTableColumnFlags.WidthFixed, 49);
             foreach (var slot in Gear.Slots)
             {
-                GearChoice? choice = preset?.GetValueOrDefault(slot);
+                var choice = preset.GetValueOrDefault(slot);
                 ImGui.PushID((int)slot);
                 ImGui.TableNextRow();
                 ImGui.TableSetColumnIndex(0);
@@ -148,10 +160,10 @@ public sealed unsafe class Plugin : IDalamudPlugin
                     matches.Clear();
                 }
                 ImGui.TableSetColumnIndex(2);
-                if (choice != null && preset != null && ImGui.SmallButton("Clear"))
+                if (choice != null && ImGui.SmallButton("Clear"))
                 {
                     preset.Remove(slot);
-                    Save(preset);
+                    pluginInterface.SavePluginConfig(config);
                 }
                 ImGui.PopID();
             }
@@ -170,8 +182,8 @@ public sealed unsafe class Plugin : IDalamudPlugin
         }
         var action = retainer->VentureId == 0 ? "Equip preset"
             : running ? "Recall venture and equip preset" : "Collect venture and equip preset";
-        ImGui.BeginDisabled(preset == null || preset.Count == 0 || (running && !allowRecall));
-        if (ImGui.Button(action) && preset != null)
+        ImGui.BeginDisabled(preset.Count == 0 || (running && !allowRecall));
+        if (ImGui.Button(action))
         {
             message = "";
             outfitting.Start(retainer->RetainerId, preset, running && allowRecall);
@@ -182,7 +194,7 @@ public sealed unsafe class Plugin : IDalamudPlugin
         DrawStatus();
     }
 
-    private void DrawItemPicker(GearSlot slot, byte job, Dictionary<GearSlot, GearChoice>? preset)
+    private void DrawItemPicker(GearSlot slot, byte job, Dictionary<GearSlot, GearChoice> preset)
     {
         ImGui.Separator();
         ImGui.TextUnformatted($"Choose {Gear.SlotName(slot).ToLowerInvariant()}");
@@ -212,9 +224,8 @@ public sealed unsafe class Plugin : IDalamudPlugin
             {
                 if (!ImGui.Selectable($"{match.Name} (#{match.Id})##item{match.Id}"))
                     continue;
-                preset ??= new();
                 preset[slot] = new GearChoice(match.Id, match.CanBeHq && highQuality);
-                Save(preset);
+                pluginInterface.SavePluginConfig(config);
                 editingSlot = null;
                 break;
             }
@@ -233,10 +244,26 @@ public sealed unsafe class Plugin : IDalamudPlugin
             ImGui.TextWrapped(status);
     }
 
-    private void Save(Dictionary<GearSlot, GearChoice> preset)
+    private Dictionary<GearSlot, GearChoice> LoadSharedPreset(ulong characterId, ulong selectedRetainerId)
     {
-        config.Presets[editingRetainer] = preset;
-        pluginInterface.SavePluginConfig(config);
+        if (config.SharedPresets.TryGetValue(characterId, out var existing))
+            return existing;
+
+        var manager = RetainerManager.Instance();
+        var count = config.Presets.Count > 0 && manager != null && manager->IsReady
+            ? manager->GetRetainerCount() : 0;
+        Span<ulong> retainerIds = stackalloc ulong[count + 1];
+        retainerIds[0] = selectedRetainerId;
+        for (var index = 0; index < count; index++)
+        {
+            var retainer = manager->GetRetainerBySortedIndex((uint)index);
+            retainerIds[index + 1] = retainer != null ? retainer->RetainerId : 0;
+        }
+
+        var preset = config.CreateSharedPreset(characterId, retainerIds, out var imported);
+        if (imported)
+            pluginInterface.SavePluginConfig(config);
+        return preset;
     }
 
     public void Dispose()
