@@ -39,6 +39,8 @@ internal sealed unsafe class Outfitting(IGameGui gui, IClientState client, ICond
     private Dictionary<GearSlot, GearChoice> preset = new();
     private Queue<Gear.Change> plan = new();
     private Gear.Change pending;
+    private bool retriedMove;
+    private int moveResult;
     private int total;
     private int equipped;
     private long entered;
@@ -181,11 +183,10 @@ internal sealed unsafe class Outfitting(IGameGui gui, IClientState client, ICond
             return;
         }
 
-        if (Stopwatch.GetElapsedTime(entered) > TimeSpan.FromSeconds(step == Step.Verify ? 5 : 12))
+        if (step != Step.Verify && Stopwatch.GetElapsedTime(entered) > TimeSpan.FromSeconds(12))
         {
             Finish(step switch
             {
-                Step.Verify => $"The game did not confirm {gear.Label(pending.Target)} in {Gear.SlotName(pending.Slot)}. Check the retainer gear before retrying.",
                 Step.RecallPrompt => "The game did not show the expected recall confirmation.",
                 Step.VentureReport => "The venture report could not be confirmed. Check the game window before retrying.",
                 Step.SelectRetainer or Step.WaitList => "The retainer list did not become available.",
@@ -240,13 +241,7 @@ internal sealed unsafe class Outfitting(IGameGui gui, IClientState client, ICond
                 EquipNext(retainer);
                 break;
             case Step.Verify:
-                if (!GearVisible || !gear.Ready)
-                    Finish("The gear window closed before the move could be confirmed.");
-                else if (gear.Current(pending.Slot) == pending.Target)
-                {
-                    equipped++;
-                    Advance(Step.Equip, $"Equipped {equipped} of {total} pieces.");
-                }
+                VerifyMove(retainer);
                 break;
         }
     }
@@ -522,7 +517,7 @@ internal sealed unsafe class Outfitting(IGameGui gui, IClientState client, ICond
             Finish("The gear window closed or the retainer's venture changed.");
             return;
         }
-        if (!plan.TryDequeue(out pending))
+        if (!plan.TryPeek(out pending))
         {
             if (preset.All(entry => gear.Current(entry.Key) == entry.Value))
                 FinishRetainer($"Preset equipped. {equipped} piece(s) changed.", true);
@@ -530,12 +525,49 @@ internal sealed unsafe class Outfitting(IGameGui gui, IClientState client, ICond
                 Finish("Gear changed during outfitting. Review the retainer's gear before retrying.");
             return;
         }
-        if (!gear.Move(pending))
+        if (gear.HasPendingMove(pending))
+            return;
+        if (!gear.Move(pending, out moveResult))
         {
             Finish("Inventory or retainer gear changed. Review the current gear and reapply the preset.");
             return;
         }
+        plan.Dequeue();
+        retriedMove = false;
         Advance(Step.Verify, $"Equipping {gear.Label(pending.Target)}...");
+    }
+
+    private void VerifyMove(RetainerManager.Retainer* retainer)
+    {
+        if (!GearVisible || !gear.Ready || retainer->VentureId != 0)
+        {
+            Finish("The gear window closed or the venture changed before the move could be confirmed.");
+            return;
+        }
+        if (gear.Current(pending.Slot) == pending.Target)
+        {
+            equipped++;
+            Advance(Step.Equip, $"Equipped {equipped} of {total} pieces.");
+            return;
+        }
+        if (Stopwatch.GetElapsedTime(entered) < TimeSpan.FromSeconds(5))
+            return;
+
+        var safeToRetry = gear.SlotsUnchanged(pending) && !gear.HasPendingMove(pending);
+        if (!retriedMove && safeToRetry && gear.Move(pending, out moveResult))
+        {
+            retriedMove = true;
+            Advance(Step.Verify, $"Retrying {gear.Label(pending.Target)}...");
+            return;
+        }
+
+        var status = $"The game did not confirm {gear.Label(pending.Target)} in {Gear.SlotName(pending.Slot)}.";
+        if (moveResult != 0)
+            status += $" Move result: {moveResult}.";
+        if (safeToRetry && equipped == 0)
+            FinishRetainer(status, false);
+        else
+            Finish($"{status} Check the retainer gear before retrying.");
     }
 
     private void Advance(Step next, string status)

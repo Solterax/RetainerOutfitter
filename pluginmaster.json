@@ -3,7 +3,7 @@
     "Author": "Solterax",
     "Name": "Retainer Outfitter",
     "InternalName": "RetainerOutfitter",
-    "AssemblyVersion": "0.1.5.0",
+    "AssemblyVersion": "0.1.6.0",
     "Description": "Apply your shared gear preset to one retainer or an entire class or job from the retainer list. Collect completed ventures and optionally recall running ventures before equipping gear from your bags or Armoury Chest.",
     "ApplicableVersion": "any",
     "RepoUrl": "https://github.com/Solterax/RetainerOutfitter",
@@ -19,8 +19,8 @@
     "LoadPriority": 0,
     "Punchline": "Collect or recall ventures and equip saved retainer gear.",
     "AcceptsFeedback": true,
-    "DownloadLinkInstall": "https://github.com/Solterax/RetainerOutfitter/releases/download/v0.1.5/RetainerOutfitter-plugin.zip",
-    "DownloadLinkUpdate": "https://github.com/Solterax/RetainerOutfitter/releases/download/v0.1.5/RetainerOutfitter-plugin.zip",
-    "LastUpdate": "1796047305"
+    "DownloadLinkInstall": "https://github.com/Solterax/RetainerOutfitter/releases/download/v0.1.6/RetainerOutfitter-plugin.zip",
+    "DownloadLinkUpdate": "https://github.com/Solterax/RetainerOutfitter/releases/download/v0.1.6/RetainerOutfitter-plugin.zip",
+    "LastUpdate": "1796049900"
   }
 ]

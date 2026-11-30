@@ -1,7 +1,7 @@
 <Project Sdk="Dalamud.NET.Sdk/15.0.0">
   <PropertyGroup>
-    <Version>0.1.5</Version>
-    <AssemblyVersion>0.1.5.0</AssemblyVersion>
+    <Version>0.1.6</Version>
+    <AssemblyVersion>0.1.6.0</AssemblyVersion>
     <Author>Solterax</Author>
     <Name>Retainer Outfitter</Name>
     <Punchline>Collect or recall ventures and equip saved retainer gear.</Punchline>

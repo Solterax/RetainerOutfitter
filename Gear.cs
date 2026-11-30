@@ -121,14 +121,37 @@ internal sealed unsafe class Gear(IDataManager data)
         return false;
     }
 
-    public bool Move(Change change)
+    public bool SlotsUnchanged(Change change) =>
+        Ready && Current(change.Slot) == change.Previous && Read(change.Source) == change.Target;
+
+    public bool HasPendingMove(Change change)
     {
-        if (!Ready || Current(change.Slot) != change.Previous || Read(change.Source) != change.Target)
+        var inventory = InventoryManager.Instance();
+        if (inventory == null)
+            return true;
+        foreach (ref readonly var operation in inventory->PendingOperations)
+        {
+            if (!operation.IsEmpty &&
+                (TouchesSlot(operation.SourceInventoryType, operation.SourceInventorySlot, change) ||
+                 TouchesSlot(operation.DestinationInventoryType, operation.DestinationInventorySlot, change)))
+                return true;
+        }
+        return false;
+    }
+
+    private static bool TouchesSlot(InventoryType type, short index, Change change) =>
+        (type == change.Source.Container && index == change.Source.Index) ||
+        (type == Equipped && index == (short)change.Slot);
+
+    public bool Move(Change change, out int result)
+    {
+        result = 0;
+        if (!SlotsUnchanged(change) || HasPendingMove(change))
             return false;
         var inventory = InventoryManager.Instance();
         if (inventory == null)
             return false;
-        inventory->MoveItemSlot(change.Source.Container, change.Source.Index, Equipped, (ushort)change.Slot, true);
+        result = inventory->MoveItemSlot(change.Source.Container, change.Source.Index, Equipped, (ushort)change.Slot, true);
         return true;
     }
 
