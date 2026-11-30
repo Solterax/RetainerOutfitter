@@ -72,10 +72,10 @@ internal sealed unsafe class Outfitting(IGameGui gui, IClientState client, ICond
 
         if (!Busy)
         {
-            if (report != null && report->ResultMode != 2 && ReadyAddon("SelectYesno") == null)
+            if (IsCompletedReport(report) && ReadyAddon("SelectYesno") == null)
             {
                 var active = ActiveRetainer();
-                if (active != null && active->VentureId != 0)
+                if (active != null)
                     TryConfirmCompletedReport(report, active->RetainerId);
             }
             return;
@@ -148,7 +148,7 @@ internal sealed unsafe class Outfitting(IGameGui gui, IClientState client, ICond
     private void Begin(RetainerManager.Retainer* retainer, AddonRetainerTaskResult* reportWindow)
     {
         ventureId = retainer->VentureId;
-        if (ventureId != 0 && reportWindow != null && reportWindow->ResultMode != 2)
+        if (IsCompletedReport(reportWindow))
         {
             expectCompleted = true;
             ConfirmReport(retainer, reportWindow);
@@ -189,32 +189,44 @@ internal sealed unsafe class Outfitting(IGameGui gui, IClientState client, ICond
 
     private void ConfirmReport(RetainerManager.Retainer* retainer, AddonRetainerTaskResult* result)
     {
-        if (retainer->VentureId != ventureId)
-        {
-            Finish("The venture changed before confirmation.");
-            return;
-        }
         if (result == null)
             return;
 
-        if (result->ResultMode != 2)
+        if (IsCompletedReport(result) && (retainer->VentureId == ventureId || retainer->VentureId == 0))
         {
             if (TryConfirmCompletedReport(result, retainer->RetainerId))
                 Advance(Step.OpenGear, "Collecting venture rewards...");
             return;
         }
 
+        if (retainer->VentureId != ventureId)
+        {
+            Finish("The venture changed before confirmation.");
+            return;
+        }
+
+        var recall = result->ReassignButton;
+        if (!ButtonHasLabel(recall, 2365))
+            return;
+
         if (expectCompleted || !allowRecall || VentureComplete(retainer))
         {
             Finish("The report still offers recall. Wait for the completed report and try again.");
             return;
         }
-        var recall = result->ReassignButton;
-        if (recall != null && recall->ButtonTextNode != null &&
-            Text(&recall->ButtonTextNode->NodeText) == Label(2365) &&
-            Click(recall, &result->AtkUnitBase))
+        if (Click(recall, &result->AtkUnitBase))
             Advance(Step.RecallPrompt, "Checking the recall confirmation...");
     }
+
+    // A completed report can use the same internal mode as a running report, and the venture ID can
+    // already be cleared. The game labels the right button Confirm for completed reports and Return otherwise.
+    private bool IsCompletedReport(AddonRetainerTaskResult* report) =>
+        report != null && ButtonHasLabel(report->ConfirmButton, 2367);
+
+    private bool ButtonHasLabel(AtkComponentButton* button, uint row) =>
+        button != null && button->ButtonTextNode != null &&
+        button->ButtonTextNode->NodeText.StringPtr.Value != null &&
+        Text(&button->ButtonTextNode->NodeText) == Label(row);
 
     private bool TryConfirmCompletedReport(AddonRetainerTaskResult* report, ulong id)
     {
