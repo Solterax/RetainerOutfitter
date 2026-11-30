@@ -13,7 +13,23 @@ namespace RetainerOutfitter;
 internal sealed unsafe class Outfitting(IGameGui gui, IClientState client, ICondition condition,
     IDataManager data, Gear gear)
 {
-    private enum Step { Idle, Start, VentureReport, RecallPrompt, OpenGear, LoadGear, Equip, Verify }
+    private enum Step
+    {
+        Idle, SelectRetainer, WaitRetainer, Start, VentureReport, RecallPrompt, OpenGear, LoadGear, Equip, Verify,
+        LeaveRetainer, WaitList,
+    }
+
+    internal readonly record struct RetainerTarget(ulong Id, string Name, byte Job, int Row);
+
+    private sealed class Batch(RetainerTarget[] targets, byte job)
+    {
+        public Queue<RetainerTarget> Pending { get; } = new(targets);
+        public byte Job { get; } = job;
+        public RetainerTarget Current { get; set; }
+        public bool GearCloseSent { get; set; }
+        public int Completed { get; set; }
+        public int Skipped { get; set; }
+    }
 
     private Step step;
     private ulong retainerId;
@@ -28,14 +44,20 @@ internal sealed unsafe class Outfitting(IGameGui gui, IClientState client, ICond
     private long entered;
     private long nextUpdate;
     private (nint Address, ushort AddonId, ulong RetainerId) confirmedReport;
+    private Batch? batch;
+    private readonly List<string> batchResults = [];
 
     public string Status { get; private set; } = "";
     public bool Busy => step != Step.Idle;
+    public bool BatchRunning => batch != null;
+    public IReadOnlyList<string> BatchResults => batchResults;
     public bool GearVisible => ActiveRetainer() != null && ReadyAddon("RetainerCharacter") != null;
+
+    private bool AtBell => client.IsLoggedIn && condition[ConditionFlag.OccupiedSummoningBell];
 
     public RetainerManager.Retainer* ActiveRetainer()
     {
-        if (!client.IsLoggedIn || !condition[ConditionFlag.OccupiedSummoningBell])
+        if (!AtBell)
             return null;
 
         var manager = RetainerManager.Instance();
@@ -50,16 +72,85 @@ internal sealed unsafe class Outfitting(IGameGui gui, IClientState client, ICond
         retainer->VentureId != 0 && (FindMenuEntry(CompletedLabel).Index >= 0 ||
             (retainer->VentureComplete != 0 && retainer->VentureComplete <= Framework.GetServerTime()));
 
+    public AtkUnitBase* RetainerListWindow()
+    {
+        if (!AtBell)
+            return null;
+        var list = ReadyAddon("RetainerList");
+        return list != null && list->NumBlockingAddons == 0 && ReadyAddon("Talk") == null &&
+            ReadyAddon("SelectYesno") == null && ReadyAddon("RetainerTaskResult") == null &&
+            ReadyAddon("RetainerCharacter") == null && !AtRetainerMenu ? list : null;
+    }
+
+    public RetainerTarget[] ListRetainers()
+    {
+        var list = RetainerListWindow();
+        var manager = RetainerManager.Instance();
+        if (list == null || list->AtkValues == null || manager == null || !manager->IsReady)
+            return [];
+
+        var characters = new Dictionary<string, (ulong Id, byte Job)>(StringComparer.Ordinal);
+        var count = manager->GetRetainerCount();
+        for (uint index = 0; index < count; index++)
+        {
+            var retainer = manager->GetRetainerBySortedIndex(index);
+            if (retainer != null && retainer->RetainerId != 0 && retainer->ClassJob != 0)
+                characters.TryAdd(retainer->NameString, (retainer->RetainerId, retainer->ClassJob));
+        }
+
+        const int firstRow = 3;
+        const int valuesPerRow = 10;
+        const int availableOffset = 8;
+        var targets = new List<RetainerTarget>(characters.Count);
+        for (var index = 0; index < 10; index++)
+        {
+            var offset = firstRow + index * valuesPerRow;
+            if (offset + availableOffset >= list->AtkValuesCount)
+                break;
+            var name = list->AtkValues[offset];
+            var available = list->AtkValues[offset + availableOffset];
+            if (name.Type is not (AtkValueType.String or AtkValueType.ManagedString or AtkValueType.ConstString) ||
+                name.String.Value == null || available.Type != AtkValueType.Bool || !available.Bool)
+                continue;
+            var text = MemoryHelper.ReadSeStringNullTerminated((nint)name.String.Value).TextValue;
+            if (characters.TryGetValue(text, out var retainer))
+                targets.Add(new(retainer.Id, text, retainer.Job, index));
+        }
+        return targets.ToArray();
+    }
+
     public void Start(ulong id, Dictionary<GearSlot, GearChoice> choices, bool recall)
     {
         if (Busy || choices.Count == 0)
             return;
+        batchResults.Clear();
         retainerId = id;
         allowRecall = recall;
         preset = new(choices);
+        ResetGearProgress();
+        Advance(Step.Start, "Checking the selected retainer...");
+    }
+
+    public void StartBatch(byte job, Dictionary<GearSlot, GearChoice> choices, bool recall)
+    {
+        if (Busy || choices.Count == 0 || job == 0)
+            return;
+        var targets = ListRetainers().Where(retainer => retainer.Job == job).ToArray();
+        if (targets.Length == 0)
+            return;
+
+        batchResults.Clear();
+        batch = new(targets, job);
+        allowRecall = recall;
+        preset = new(choices);
+        ResetGearProgress();
+        Advance(Step.SelectRetainer, $"Starting batch for {targets.Length} retainer(s)...");
+    }
+
+    private void ResetGearProgress()
+    {
         plan.Clear();
         total = equipped = 0;
-        Advance(Step.Start, "Checking the selected retainer...");
     }
 
     public void Stop() => Finish("Stopped.");
@@ -84,10 +175,9 @@ internal sealed unsafe class Outfitting(IGameGui gui, IClientState client, ICond
         if (Stopwatch.GetTimestamp() < nextUpdate)
             return;
 
-        var retainer = ActiveRetainer();
-        if (retainer == null || retainer->RetainerId != retainerId)
+        if (!AtBell)
         {
-            Finish("The selected retainer changed or the summoning bell closed.");
+            Finish("The summoning bell closed.");
             return;
         }
 
@@ -98,6 +188,9 @@ internal sealed unsafe class Outfitting(IGameGui gui, IClientState client, ICond
                 Step.Verify => $"The game did not confirm {gear.Label(pending.Target)} in {Gear.SlotName(pending.Slot)}. Check the retainer gear before retrying.",
                 Step.RecallPrompt => "The game did not show the expected recall confirmation.",
                 Step.VentureReport => "The venture report could not be confirmed. Check the game window before retrying.",
+                Step.SelectRetainer or Step.WaitList => "The retainer list did not become available.",
+                Step.WaitRetainer => "The selected retainer's menu did not open.",
+                Step.LeaveRetainer => "The retainer's gear window or menu did not close.",
                 Step.OpenGear => "The venture status or retainer menu did not update. Check the game window before retrying.",
                 Step.LoadGear => "The retainer gear did not load.",
                 _ => "The retainer operation timed out.",
@@ -108,6 +201,19 @@ internal sealed unsafe class Outfitting(IGameGui gui, IClientState client, ICond
         if (step != Step.RecallPrompt && ReadyAddon("SelectYesno") != null)
         {
             Finish("The game opened a confirmation dialog. Check it before retrying.");
+            return;
+        }
+
+        if (batch != null && step is (Step.SelectRetainer or Step.WaitRetainer or Step.LeaveRetainer or Step.WaitList))
+        {
+            UpdateBatchNavigation(batch);
+            return;
+        }
+
+        var retainer = ActiveRetainer();
+        if (retainer == null || retainer->RetainerId != retainerId || (batch != null && retainer->ClassJob != batch.Job))
+        {
+            Finish("The selected retainer or its class changed.");
             return;
         }
 
@@ -145,6 +251,117 @@ internal sealed unsafe class Outfitting(IGameGui gui, IClientState client, ICond
         }
     }
 
+    private void UpdateBatchNavigation(Batch run)
+    {
+        switch (step)
+        {
+            case Step.SelectRetainer:
+                SelectNextRetainer(run);
+                break;
+            case Step.WaitRetainer:
+                var active = ActiveRetainer();
+                if (active != null && active->RetainerId == retainerId && active->ClassJob == run.Job)
+                {
+                    if (AtRetainerMenu)
+                        Advance(Step.Start, $"Checking {run.Current.Name}...");
+                    else
+                        AdvanceRetainerTalk();
+                }
+                else if (AtRetainerMenu)
+                    Finish("A different retainer opened while the batch was selecting a retainer.");
+                break;
+            case Step.LeaveRetainer:
+                LeaveBatchRetainer(run);
+                break;
+            case Step.WaitList:
+                if (RetainerListWindow() != null)
+                    Advance(Step.SelectRetainer, "Back at the retainer list.");
+                else
+                    AdvanceRetainerTalk();
+                break;
+        }
+    }
+
+    private void SelectNextRetainer(Batch run)
+    {
+        var list = RetainerListWindow();
+        if (list == null)
+            return;
+        if (!run.Pending.TryPeek(out var target))
+        {
+            Finish("Batch finished.");
+            return;
+        }
+
+        var available = ListRetainers();
+        var current = Array.Find(available, retainer => retainer.Id == target.Id && retainer.Job == run.Job);
+        if (current.Id == 0 && available.Length == 0)
+            return;
+
+        run.Pending.Dequeue();
+        if (current.Id == 0)
+        {
+            run.Skipped++;
+            batchResults.Add($"{target.Name} · No longer available for this class or job.");
+            Advance(Step.SelectRetainer, "Checking the next retainer...");
+            return;
+        }
+
+        run.Current = current;
+        retainerId = current.Id;
+        // RetainerList callback 2 selects a row by its current display index.
+        var arguments = stackalloc AtkValue[4];
+        arguments[0] = new() { Type = AtkValueType.Int, Int = 2 };
+        arguments[1] = new() { Type = AtkValueType.UInt, UInt = (uint)current.Row };
+        arguments[2] = default;
+        arguments[3] = default;
+        list->FireCallback(4, arguments, true);
+        Advance(Step.WaitRetainer, $"Opening {current.Name}...");
+    }
+
+    private void LeaveBatchRetainer(Batch run)
+    {
+        if (RetainerListWindow() != null)
+        {
+            Advance(Step.SelectRetainer, "Back at the retainer list.");
+            return;
+        }
+        var active = ActiveRetainer();
+        if (active == null || active->RetainerId != retainerId)
+        {
+            Finish("The selected retainer changed before returning to the list.");
+            return;
+        }
+        var gearWindow = ReadyAddon("RetainerCharacter");
+        if (gearWindow != null)
+        {
+            if (!run.GearCloseSent)
+            {
+                run.GearCloseSent = true;
+                gearWindow->Close(true);
+            }
+            return;
+        }
+        if (AtRetainerMenu && Select(FindMenuEntry(text => text == Label(2383))))
+            Advance(Step.WaitList, "Returning to the retainer list...");
+    }
+
+    private void AdvanceRetainerTalk()
+    {
+        var talk = ReadyAddon("Talk");
+        var stage = AtkStage.Instance();
+        if (talk == null || stage == null)
+            return;
+
+        var evt = new AtkEvent { Listener = (AtkEventListener*)talk, Target = &stage->AtkEventTarget };
+        evt.State.StateFlags = AtkEventStateFlags.Pooled | AtkEventStateFlags.Unk3;
+        var eventData = new AtkEventData();
+        talk->ReceiveEvent(AtkEventType.MouseDown, 0, &evt, &eventData);
+        talk->ReceiveEvent(AtkEventType.MouseClick, 0, &evt, &eventData);
+        talk->ReceiveEvent(AtkEventType.MouseUp, 0, &evt, &eventData);
+        nextUpdate = Stopwatch.GetTimestamp() + Stopwatch.Frequency / 3;
+    }
+
     private void Begin(RetainerManager.Retainer* retainer, AddonRetainerTaskResult* reportWindow)
     {
         ventureId = retainer->VentureId;
@@ -174,7 +391,12 @@ internal sealed unsafe class Outfitting(IGameGui gui, IClientState client, ICond
         expectCompleted = VentureComplete(retainer);
         if (!expectCompleted && !allowRecall)
         {
-            Finish("The venture is still running. Allow recall or wait for it to finish.");
+            FinishRetainer("The venture is still running. Allow recall or wait for it to finish.", false);
+            return;
+        }
+        if (batch != null && !expectCompleted && gear.RecallBlocker(preset, retainer->ClassJob, retainer->Level) is { } reason)
+        {
+            FinishRetainer(reason, false);
             return;
         }
 
@@ -283,12 +505,12 @@ internal sealed unsafe class Outfitting(IGameGui gui, IClientState client, ICond
         }
         if (!gear.TryPlan(preset, retainer->ClassJob, retainer->Level, out plan, out var error))
         {
-            Finish(error);
+            FinishRetainer(error, false);
             return;
         }
         total = plan.Count;
         if (total == 0)
-            Finish("The retainer is already wearing this preset.");
+            FinishRetainer("The retainer is already wearing this preset.", true);
         else
             Advance(Step.Equip, $"Equipping {total} pieces...");
     }
@@ -302,9 +524,10 @@ internal sealed unsafe class Outfitting(IGameGui gui, IClientState client, ICond
         }
         if (!plan.TryDequeue(out pending))
         {
-            Finish(preset.All(entry => gear.Current(entry.Key) == entry.Value)
-                ? $"Preset equipped. {equipped} piece(s) changed."
-                : "Gear changed during outfitting. Review the retainer's gear before retrying.");
+            if (preset.All(entry => gear.Current(entry.Key) == entry.Value))
+                FinishRetainer($"Preset equipped. {equipped} piece(s) changed.", true);
+            else
+                Finish("Gear changed during outfitting. Review the retainer's gear before retrying.");
             return;
         }
         if (!gear.Move(pending))
@@ -329,8 +552,29 @@ internal sealed unsafe class Outfitting(IGameGui gui, IClientState client, ICond
         Status = equipped > 0 && !status.StartsWith("Preset equipped.", StringComparison.Ordinal)
             ? $"{status} {equipped} piece(s) confirmed before stopping."
             : status;
+        if (batch is { } run)
+            Status = $"{Status} {run.Completed} completed, {run.Skipped} skipped.";
+        batch = null;
         step = Step.Idle;
         plan.Clear();
+    }
+
+    private void FinishRetainer(string status, bool success)
+    {
+        if (batch is not { } run)
+        {
+            Finish(status);
+            return;
+        }
+
+        batchResults.Add($"{run.Current.Name} · {status}");
+        if (success)
+            run.Completed++;
+        else
+            run.Skipped++;
+        run.GearCloseSent = false;
+        ResetGearProgress();
+        Advance(Step.LeaveRetainer, $"Returning to the list from {run.Current.Name}...");
     }
 
     private AtkUnitBase* ReadyAddon(string name)

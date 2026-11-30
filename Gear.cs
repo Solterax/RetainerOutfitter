@@ -55,12 +55,8 @@ internal sealed unsafe class Gear(IDataManager data)
         var final = new Dictionary<GearSlot, GearChoice?>(current);
         foreach (var (slot, choice) in preset)
         {
-            if (!final.ContainsKey(slot) || !data.GetExcelSheet<Item>().TryGetRow(choice.ItemId, out var item)
-                || !Fits(item, slot, job) || (choice.HighQuality && !item.CanBeHq))
-            {
-                error = $"{Label(choice)} cannot be equipped in {SlotName(slot)} by this retainer.";
+            if (!TryGetEquippableItem(slot, choice, job, out var item, out error))
                 return false;
-            }
             if (current[slot] != choice && item.LevelEquip > level)
             {
                 error = $"{Label(choice)} requires retainer level {item.LevelEquip}.";
@@ -99,6 +95,30 @@ internal sealed unsafe class Gear(IDataManager data)
             current[slot] = target;
         }
         return true;
+    }
+
+    public string? RecallBlocker(Dictionary<GearSlot, GearChoice> preset, byte job, byte level)
+    {
+        foreach (var (slot, choice) in preset)
+        {
+            if (!TryGetEquippableItem(slot, choice, job, out var item, out var error))
+                return error;
+            if (item.LevelEquip > level)
+                return $"{Label(choice)} requires retainer level {item.LevelEquip}.";
+        }
+        return null;
+    }
+
+    private bool TryGetEquippableItem(GearSlot slot, GearChoice choice, byte job, out Item item, out string error)
+    {
+        if (data.GetExcelSheet<Item>().TryGetRow(choice.ItemId, out item) && Fits(item, slot, job) &&
+            (!choice.HighQuality || item.CanBeHq))
+        {
+            error = "";
+            return true;
+        }
+        error = $"{Label(choice)} cannot be equipped in {SlotName(slot)} by this retainer.";
+        return false;
     }
 
     public bool Move(Change change)

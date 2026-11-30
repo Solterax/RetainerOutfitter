@@ -1,9 +1,13 @@
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Game.Command;
+using Dalamud.Interface.Utility;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game;
+using FFXIVClientStructs.FFXIV.Component.GUI;
+using Lumina.Excel.Sheets;
+using Bounds = FFXIVClientStructs.FFXIV.Common.Math.Bounds;
 
 namespace RetainerOutfitter;
 
@@ -14,6 +18,7 @@ public sealed unsafe class Plugin : IDalamudPlugin
     private readonly ICommandManager commands;
     private readonly IFramework framework;
     private readonly IPlayerState playerState;
+    private readonly IDataManager data;
     private readonly IPluginLog log;
     private readonly Configuration config;
     private readonly Gear gear;
@@ -21,6 +26,9 @@ public sealed unsafe class Plugin : IDalamudPlugin
 
     private bool visible;
     private bool allowRecall;
+    private bool allowBatchRecall;
+    private byte selectedBatchJob;
+    private ulong batchCharacter;
     private bool highQuality;
     private ulong editingRetainer;
     private GearSlot? editingSlot;
@@ -36,6 +44,7 @@ public sealed unsafe class Plugin : IDalamudPlugin
         this.commands = commands;
         this.framework = framework;
         this.playerState = playerState;
+        this.data = data;
         this.log = log;
         config = pluginInterface.GetPluginConfig() as Configuration ?? new();
         gear = new Gear(data);
@@ -69,12 +78,111 @@ public sealed unsafe class Plugin : IDalamudPlugin
 
     private void Draw()
     {
+        var list = outfitting.RetainerListWindow();
         if (!visible)
+        {
+            if (list != null)
+                DrawListButton(list);
             return;
+        }
         ImGui.SetNextWindowSize(new Vector2(575, 625), ImGuiCond.FirstUseEver);
         if (ImGui.Begin("Retainer Outfitter", ref visible, ImGuiWindowFlags.NoCollapse))
-            DrawContents();
+        {
+            if (outfitting.BatchRunning)
+                DrawStatus();
+            else if (list != null && !outfitting.Busy)
+                DrawBatchOptions();
+            else
+                DrawContents();
+        }
         ImGui.End();
+    }
+
+    private void DrawListButton(AtkUnitBase* list)
+    {
+        Bounds bounds = default;
+        list->GetWindowBounds(&bounds);
+        if (bounds.Pos2.X <= bounds.Pos1.X || bounds.Pos2.Y <= bounds.Pos1.Y)
+            return;
+
+        var height = ImGui.GetFrameHeight();
+        var screen = ImGui.GetMainViewport().Size;
+        const string label = "Retainer Outfitter";
+        var width = ImGui.CalcTextSize(label).X + 2 * ImGui.GetStyle().FramePadding.X;
+        var x = Math.Clamp(bounds.Pos1.X, 0, Math.Max(0, screen.X - width));
+        var y = bounds.Pos2.Y + height + 4 <= screen.Y ? bounds.Pos2.Y + 4 : Math.Max(0, bounds.Pos1.Y - height - 4);
+        ImGuiHelpers.ForceNextWindowMainViewport();
+        ImGuiHelpers.SetNextWindowPosRelativeMainViewport(new Vector2(x, y));
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Vector2.Zero);
+        var flags = ImGuiWindowFlags.NoDecoration | ImGuiWindowFlags.NoBackground | ImGuiWindowFlags.NoMove |
+            ImGuiWindowFlags.NoSavedSettings | ImGuiWindowFlags.NoFocusOnAppearing | ImGuiWindowFlags.AlwaysAutoResize;
+        if (ImGui.Begin("###RetainerOutfitterListButton", flags) && ImGui.Button(label))
+            Open();
+        ImGui.End();
+        ImGui.PopStyleVar();
+    }
+
+    private void DrawBatchOptions()
+    {
+        var characterId = playerState.ContentId;
+        var retainers = outfitting.ListRetainers();
+        if (characterId == 0 || retainers.Length == 0)
+        {
+            ImGui.TextWrapped("No available retainers with a class or job in this list yet.");
+            DrawStatus();
+            return;
+        }
+        if (batchCharacter != characterId)
+        {
+            batchCharacter = characterId;
+            selectedBatchJob = 0;
+            allowBatchRecall = false;
+            editingSlot = null;
+            message = "";
+        }
+
+        var jobs = retainers.GroupBy(retainer => retainer.Job).ToArray();
+        if (!jobs.Any(group => group.Key == selectedBatchJob))
+            SelectBatchJob(jobs[0].Key);
+
+        if (ImGui.BeginCombo("Class or job", JobName(selectedBatchJob)))
+        {
+            foreach (var group in jobs)
+            {
+                if (ImGui.Selectable($"{JobName(group.Key)} ({group.Count()})##{group.Key}", selectedBatchJob == group.Key))
+                    SelectBatchJob(group.Key);
+            }
+            ImGui.EndCombo();
+        }
+
+        var targets = retainers.Where(retainer => retainer.Job == selectedBatchJob).ToArray();
+        var preset = LoadSharedPreset(characterId, 0);
+        ImGui.TextWrapped(string.Join(", ", targets.Select(retainer => retainer.Name)));
+        ImGui.Checkbox("Recall running ventures in this batch", ref allowBatchRecall);
+        ImGui.TextWrapped(allowBatchRecall ? "Recalling forfeits the rewards and fee for each running venture."
+            : "Retainers with ventures still running will be skipped.");
+        ImGui.BeginDisabled(preset.Count == 0);
+        if (ImGui.Button($"Run batch for {targets.Length} retainer(s)"))
+        {
+            message = "";
+            outfitting.StartBatch(selectedBatchJob, preset, allowBatchRecall);
+            allowBatchRecall = false;
+        }
+        ImGui.EndDisabled();
+        DrawStatus();
+        ImGui.Separator();
+        ImGui.TextUnformatted("Shared gear preset");
+        DrawPreset(preset, selectedBatchJob);
+    }
+
+    private string JobName(byte job) => data.GetExcelSheet<ClassJob>().TryGetRow(job, out var row)
+        ? row.Name.ExtractText() : $"Class or job #{job}";
+
+    private void SelectBatchJob(byte job)
+    {
+        selectedBatchJob = job;
+        allowBatchRecall = false;
+        editingSlot = null;
     }
 
     private void DrawContents()
@@ -86,7 +194,7 @@ public sealed unsafe class Plugin : IDalamudPlugin
         {
             ImGui.TextWrapped(outfitting.Busy
                 ? "Working with the selected retainer..."
-                : "Open a summoning bell and select a retainer to edit or apply its preset.");
+                : "Open a summoning bell to start a batch from the retainer list or select one retainer.");
             DrawStatus();
             return;
         }
@@ -137,6 +245,31 @@ public sealed unsafe class Plugin : IDalamudPlugin
             message = "Saved the currently equipped gear to the shared preset.";
         }
 
+        DrawPreset(preset, retainer->ClassJob);
+
+        ImGui.Separator();
+        if (running)
+        {
+            ImGui.Checkbox("Recall this venture to equip gear", ref allowRecall);
+            if (allowRecall)
+                ImGui.TextWrapped("Recalling forfeits the venture's rewards and fee.");
+        }
+        var action = retainer->VentureId == 0 ? "Equip preset"
+            : running ? "Recall venture and equip preset" : "Collect venture and equip preset";
+        ImGui.BeginDisabled(preset.Count == 0 || (running && !allowRecall));
+        if (ImGui.Button(action))
+        {
+            message = "";
+            outfitting.Start(retainer->RetainerId, preset, running && allowRecall);
+            allowRecall = false;
+        }
+        ImGui.EndDisabled();
+        ImGui.EndDisabled();
+        DrawStatus();
+    }
+
+    private void DrawPreset(Dictionary<GearSlot, GearChoice> preset, byte job)
+    {
         if (ImGui.BeginTable("Preset", 3, ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.RowBg))
         {
             ImGui.TableSetupColumn("Slot", ImGuiTableColumnFlags.WidthFixed, 93);
@@ -171,27 +304,7 @@ public sealed unsafe class Plugin : IDalamudPlugin
         }
 
         if (editingSlot is { } selected)
-            DrawItemPicker(selected, retainer->ClassJob, preset);
-
-        ImGui.Separator();
-        if (running)
-        {
-            ImGui.Checkbox("Recall this venture to equip gear", ref allowRecall);
-            if (allowRecall)
-                ImGui.TextWrapped("Recalling forfeits the venture's rewards and fee.");
-        }
-        var action = retainer->VentureId == 0 ? "Equip preset"
-            : running ? "Recall venture and equip preset" : "Collect venture and equip preset";
-        ImGui.BeginDisabled(preset.Count == 0 || (running && !allowRecall));
-        if (ImGui.Button(action))
-        {
-            message = "";
-            outfitting.Start(retainer->RetainerId, preset, running && allowRecall);
-            allowRecall = false;
-        }
-        ImGui.EndDisabled();
-        ImGui.EndDisabled();
-        DrawStatus();
+            DrawItemPicker(selected, job, preset);
     }
 
     private void DrawItemPicker(GearSlot slot, byte job, Dictionary<GearSlot, GearChoice> preset)
@@ -242,6 +355,11 @@ public sealed unsafe class Plugin : IDalamudPlugin
         var status = message.Length > 0 ? message : outfitting.Status;
         if (status.Length > 0)
             ImGui.TextWrapped(status);
+        if (outfitting.BatchResults.Count > 0 && ImGui.CollapsingHeader("Batch results"))
+        {
+            foreach (var result in outfitting.BatchResults)
+                ImGui.TextWrapped(result);
+        }
     }
 
     private Dictionary<GearSlot, GearChoice> LoadSharedPreset(ulong characterId, ulong selectedRetainerId)
